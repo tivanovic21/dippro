@@ -3,7 +3,13 @@ name = "dippro"
 version = "0.1.0"
 description = "Grounded question-answer generation from teaching material"
 requires-python = ">=3.11"
-dependencies = ["pymupdf", "pydantic", "google-genai", "python-dotenv"]
+dependencies = [
+    "pymupdf",
+    "pydantic",
+    "google-genai",
+    "python-dotenv",
+    "psycopg[binary]>=3.3.9",
+]
 
 [project.scripts]
 dippro = "dippro.cli:main"

@@ -1,32 +1,54 @@
-"""One function per model provider: (system, prompt, model) -> ItemSet. Add other providers to PROVIDERS."""
+"""Model providers. Each provider has generate() for JSON output and embed() for vectors."""
 
 import os
 
-from dippro.core import ItemSet
+from pydantic import BaseModel
 
 
-def gemini(system: str, prompt: str, model: str | None) -> ItemSet:
-    from google import genai
-    from google.genai import types
+class Gemini:
+    default_model = "gemini-3.8-flash"
+    # Do not change without a new ingestion: vectors of different models cannot be compared.
+    embedding_model = "gemini-embedding-001"
 
-    if not os.environ.get("GEMINI_API_KEY"):
-        raise RuntimeError("GEMINI_API_KEY is not set. Put it in .env.")
-    # Gemini often returns 503 at peak load, so retry a few times.
-    options = types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=5, initial_delay=2, max_delay=30))
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options=options)  # keep the reference: the SDK closes unused clients
-    response = client.models.generate_content(
-        model=model or "gemini-3.8-flash",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system,
-            response_mime_type="application/json",
-            response_schema=ItemSet,
-        ),
-    )
-    if not isinstance(response.parsed, ItemSet):
-        reason = response.candidates[0].finish_reason if response.candidates else response.prompt_feedback
-        raise RuntimeError(f"Gemini returned no valid items ({reason}).")
-    return response.parsed
+    def __init__(self, model: str | None = None):
+        from google import genai
+        from google.genai import types
+
+        if not os.environ.get("GEMINI_API_KEY"):
+            raise RuntimeError("GEMINI_API_KEY is not set. Put it in .env.")
+        self.model = model or self.default_model
+        self.types = types
+        # Gemini often returns 503 at peak load and 429 at the rate limit, so retry.
+        retry = types.HttpRetryOptions(attempts=7, initial_delay=2, max_delay=60)
+        self.client = genai.Client(
+            api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(retry_options=retry)
+        )
+
+    def generate(self, system: str, prompt: str, schema: type[BaseModel]):
+        response = self.client.models.generate_content(
+            model=self.model,
+            contents=prompt,
+            config=self.types.GenerateContentConfig(
+                system_instruction=system, response_mime_type="application/json", response_schema=schema
+            ),
+        )
+        if not isinstance(response.parsed, schema):
+            reason = response.candidates[0].finish_reason if response.candidates else response.prompt_feedback
+            raise RuntimeError(f"Gemini returned no valid output ({reason}).")
+        return response.parsed
+
+    def embed(self, texts: list[str], query: bool = False) -> list[list[float]]:
+        vectors = []
+        for i in range(0, len(texts), 50):
+            response = self.client.models.embed_content(
+                model=self.embedding_model,
+                contents=texts[i : i + 50],
+                config=self.types.EmbedContentConfig(
+                    output_dimensionality=768, task_type="RETRIEVAL_QUERY" if query else "RETRIEVAL_DOCUMENT"
+                ),
+            )
+            vectors += [e.values for e in response.embeddings]
+        return vectors
 
 
-PROVIDERS = {"gemini": gemini}
+PROVIDERS = {"gemini": Gemini}

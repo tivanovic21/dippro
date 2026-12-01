@@ -1,5 +1,6 @@
 """PDF text extraction and code checks. No network access here."""
 
+import math
 import re
 import unicodedata
 
@@ -20,7 +21,7 @@ class ItemSet(BaseModel):
 def load_pdf(path: str) -> list[str]:
     """Return the text of each page. Page 1 is at index 0."""
     with pymupdf.open(path) as doc:
-        pages = [page.get_text() for page in doc]
+        pages = [page.get_text().replace("\x00", "") for page in doc]
     if not any(p.strip() for p in pages):
         raise ValueError(f"{path} has no text layer. Use OCR first.")
     return pages
@@ -67,7 +68,7 @@ def contains_answer(clue: str, answer: str) -> bool:
     return bool(words) and re.search(r"\b" + r"\W+".join(words) + r"\b", clue.casefold()) is not None
 
 
-def check(item: Item, pages: list[str], max_words: int, max_chars: int, language: str) -> list[str]:
+def check(item: Item, quote_found: bool, max_words: int, max_chars: int, language: str) -> list[str]:
     """Return the error list for one item. An empty list means that the item passed."""
     errors = []
     if not normalize(item.answer):
@@ -80,6 +81,39 @@ def check(item: Item, pages: list[str], max_words: int, max_chars: int, language
         errors.append("too long")
     if contains_answer(item.clue, item.answer):
         errors.append("answer in clue")
-    if not find_quote(item.evidence_quote, pages):
+    if not quote_found:
         errors.append("quote not found")
     return errors
+
+
+def chunk(pages: list[str], size: int = 2000) -> list[tuple[int, str]]:
+    """Split each page into pieces of at most `size` characters, at a line break if possible.
+
+    ponytail: chunks do not cross pages, so a quote over a page break is rejected; add overlap if this matters.
+    """
+    out = []
+    for number, text in enumerate(pages, 1):
+        text = text.strip()
+        while text:
+            cut = len(text) if len(text) <= size else text.rfind("\n", size // 2, size) + 1 or size
+            if text[:cut].strip():
+                out.append((number, text[:cut].strip()))
+            text = text[cut:].strip()
+    return out
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b) or 1)
+
+
+def mmr(query: list[float], vectors: list[list[float]], k: int, weight: float = 0.6) -> list[int]:
+    """Return up to k indexes that are relevant to the query and different from each other."""
+    relevance = [cosine(query, v) for v in vectors]
+    chosen: list[int] = []
+    redundancy = [0.0] * len(vectors)
+    while len(chosen) < min(k, len(vectors)):
+        rest = [i for i in range(len(vectors)) if i not in chosen]
+        best = max(rest, key=lambda i: weight * relevance[i] - (1 - weight) * redundancy[i])
+        chosen.append(best)
+        redundancy = [max(r, cosine(v, vectors[best])) for r, v in zip(redundancy, vectors)]
+    return chosen
