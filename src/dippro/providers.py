@@ -18,10 +18,10 @@ class Gemini:
             raise RuntimeError("GEMINI_API_KEY is not set. Put it in .env.")
         self.model = model or self.default_model
         self.types = types
-        # Gemini often returns 503 at peak load and 429 at the rate limit, so retry.
-        retry = types.HttpRetryOptions(attempts=7, initial_delay=2, max_delay=60)
+        # Gemini often returns 503 at peak load. Few retries: they also use quota.
+        retry = types.HttpRetryOptions(attempts=4, initial_delay=2, max_delay=20)
         self.client = genai.Client(
-            api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(retry_options=retry)
+            api_key=os.environ["GEMINI_API_KEY"], http_options=types.HttpOptions(timeout=180_000, retry_options=retry)
         )
 
     def generate(self, system: str, prompt: str, schema: type[BaseModel]):
