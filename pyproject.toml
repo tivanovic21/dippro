@@ -1,0 +1,16 @@
+[project]
+name = "dippro"
+version = "0.1.0"
+description = "Grounded question-answer generation from teaching material"
+requires-python = ">=3.11"
+dependencies = ["pymupdf", "pydantic", "google-genai", "python-dotenv"]
+
+[project.scripts]
+dippro = "dippro.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
